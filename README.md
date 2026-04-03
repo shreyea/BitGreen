@@ -39,7 +39,7 @@ Automated detection for when **10+ tabs** are open, advising users to close back
 BitGreen is built on **Manifest V3** and works across all Chromium-based browsers for free.
 
 ### Chrome, Brave, and Edge
-1.  **Download** the latest `BitGreen_v1.zip` from the [Releases](link-to-your-release) page.
+1.  **Download** the latest `BitGreen_v1.zip` from the [Releases](https://github.com/shreyea/BitGreen/releases )page.
 2.  **Unzip** the folder on your machine.
 3.  Navigate to `chrome://extensions` (or `brave://extensions` / `edge://extensions`).
 4.  Enable **Developer Mode** (toggle in the top right).
@@ -52,7 +52,7 @@ BitGreen is an open-source, ad-free project developed by **The Crafting Factory 
 
 If this tool has helped you understand your digital footprint, consider supporting continued development:
 
-[**Support BitGreen on Buy Me a Coffee**](https://www.buymeacoffee.com/yourusername)
+[**Support BitGreen on Buy Me a Coffee**](https://www.buymeacoffee.com/shreyea)
 
 ---
 
