@@ -7,7 +7,7 @@ BitGreen does not collect, transmit, sell or share any personal data.
 **What is stored, and where.** BitGreen keeps these numbers in your browser's local extension storage (`chrome.storage.local`), on your device only:
 - the total bytes downloaded and request counts, per day and all time
 - the number of prompts sent on each supported AI site, per day and all time
-- your settings (daily budget, badge on/off)
+- your settings (daily goal, badge on/off)
 
 **What is never stored.** Page content, URLs, browsing history, and the text of your prompts. The prompt detector only notices that a message was sent. To measure page size, BitGreen reads the `Content-Length` response header, never the response body.
 

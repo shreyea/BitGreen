@@ -142,7 +142,7 @@ async function updateBadge(stats) {
     await chrome.action.setBadgeTextColor({ color: '#ffffff' });
   }
   await chrome.action.setTitle({
-    title: `BitGreen: ${g.toFixed(g < 10 ? 2 : 0)} g CO₂ today (budget ${settings.dailyBudget} g)`,
+    title: `BitGreen: ${g.toFixed(g < 10 ? 2 : 0)} g CO₂ today (goal ${settings.dailyBudget} g)`,
   });
 }
 

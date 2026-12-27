@@ -4,6 +4,7 @@ import {
   AI_PLATFORMS,
   BUDGET_MAX,
   BUDGET_MIN,
+  EPA_URL,
   FACTORS,
   bucketCo2,
   currentToday,
@@ -162,7 +163,7 @@ function Hero({ bucket, view, settings }) {
           <div
             className="bar"
             role="progressbar"
-            aria-label="Daily budget used"
+            aria-label="Daily goal used"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.min(100, Math.round(ratio * 100))}
@@ -171,8 +172,8 @@ function Hero({ bucket, view, settings }) {
           </div>
           <div className="hero-sub">
             {ratio >= 1
-              ? `Over your ${co2Text(budget)} daily budget by ${co2Text(total - budget)}`
-              : `${formatNumber(ratio * 100, 0)}% of your ${co2Text(budget)} daily budget`}
+              ? `Over your ${co2Text(budget)} daily goal by ${co2Text(total - budget)}`
+              : `${formatNumber(ratio * 100, 0)}% of your ${co2Text(budget)} daily goal`}
           </div>
         </>
       ) : (
@@ -208,7 +209,7 @@ function Breakdown({ bucket }) {
 function Equivalents({ bucket }) {
   const eq = equivalents(bucketCo2(bucket), bucket.prompts);
   const cards = [
-    { icon: '🚗', value: formatDistance(eq.drivingMeters), label: 'driven in a petrol car' },
+    { icon: '🚗', value: formatDistance(eq.drivingMeters), label: 'driven in a gasoline car' },
     { icon: '💧', value: formatWater(eq.waterMl), label: 'water to cool AI servers' },
     { icon: '🔋', value: formatSmall(eq.phoneCharges), label: 'smartphone charges' },
     { icon: '🌳', value: formatSmall(eq.treeDays), label: "days of a tree's CO₂ uptake" },
@@ -382,7 +383,7 @@ function Settings({ settings, stats, onClose }) {
   return (
     <main className="settings">
       <form className="field" onSubmit={saveBudget}>
-        <label htmlFor="budget">Daily CO₂ budget (grams)</label>
+        <label htmlFor="budget">Daily CO₂ goal (grams)</label>
         <div className="field-row">
           <input
             id="budget"
@@ -404,7 +405,7 @@ function Settings({ settings, stats, onClose }) {
         </div>
         <p className={`hint ${budgetValid ? '' : 'invalid'}`}>
           {budgetValid
-            ? 'Typical browsing is 50–300 g a day. Video streaming uses the most.'
+            ? 'A personal goal, not an official limit. Typical browsing is 50–300 g a day; video uses the most.'
             : `Enter a number between ${BUDGET_MIN} and ${formatNumber(BUDGET_MAX)}.`}
         </p>
       </form>
@@ -447,9 +448,14 @@ function Settings({ settings, stats, onClose }) {
             {AI_CO2_PER_PROMPT.toFixed(2)} g CO₂ and up to {FACTORS.aiWaterMlPerPrompt} ml of water.
           </li>
           <li>
-            <strong>Equivalents:</strong> car {FACTORS.carGPerKm} g/km, phone charge {FACTORS.phoneChargeG} g, tree{' '}
-            {FACTORS.treeGPerDay} g/day.
+            <strong>Equivalents</strong> (
+            <button type="button" className="link" onClick={() => openTab(EPA_URL)}>
+              US EPA
+            </button>
+            ): gasoline car 393 g/mile ({formatNumber(FACTORS.carGPerKm, 0)} g/km), smartphone charge{' '}
+            {FACTORS.phoneChargeG} g, urban tree 0.060 t/year ({formatNumber(FACTORS.treeGPerDay, 0)} g/day).
           </li>
+          <li>The daily budget is a personal goal you set, not an official limit.</li>
           <li>Prompt text is never read or stored. Only a count per site.</li>
         </ul>
       </details>

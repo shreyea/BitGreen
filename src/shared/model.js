@@ -53,13 +53,20 @@ export const FACTORS = {
   // Water for cooling + electricity generation: ~500 ml per 20–50 responses
   // ("Making AI Less Thirsty", UC Riverside, 2023) -> upper bound 25 ml each.
   aiWaterMlPerPrompt: 25,
-  // Average petrol car on the road: ~170 g CO2 per km.
-  carGPerKm: 170,
-  // One full smartphone charge: ~8.2 g CO2 (US EPA equivalencies).
-  phoneChargeG: 8.22,
-  // A mature tree absorbs roughly 22 kg CO2 per year (~60 g per day).
-  treeGPerDay: 60,
+  // Equivalents below all come from the US EPA Greenhouse Gas Equivalencies
+  // Calculator (page last updated Aug 4, 2026):
+  // https://www.epa.gov/energy/greenhouse-gas-equivalencies-calculator-calculations-and-references
+  //
+  // Average gasoline passenger vehicle: 3.93e-4 t CO2e/mile = 393 g/mile -> g/km.
+  carGPerKm: 393 / 1.609344, // ~244.2 g/km
+  // One smartphone charge: 1.24e-5 t CO2 = 12.4 g.
+  phoneChargeG: 12.4,
+  // Urban tree seedling grown for 10 years: 0.060 t CO2 per tree per year -> per day.
+  treeGPerDay: 60000 / 365.25, // ~164 g/day
 };
+
+export const EPA_URL =
+  'https://www.epa.gov/energy/greenhouse-gas-equivalencies-calculator-calculations-and-references';
 
 export const AI_CO2_PER_PROMPT = FACTORS.aiWhPerPrompt * FACTORS.gridGPerWh; // ~0.14 g
 
