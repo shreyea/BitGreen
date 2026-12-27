@@ -1,203 +1,462 @@
-import { useEffect, useState } from 'react';
-import { getEnvironmentalStory, DAILY_LIMIT } from './utils';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AI_CO2_PER_PROMPT,
+  AI_PLATFORMS,
+  BUDGET_MAX,
+  BUDGET_MIN,
+  FACTORS,
+  bucketCo2,
+  currentToday,
+  emptyStats,
+  equivalents,
+  platformName,
+  sanitizeSettings,
+  sanitizeStats,
+} from '../shared/model.js';
+import { AuditError, auditActiveTab } from './audit.js';
+import {
+  co2Text,
+  daysSince,
+  formatBytes,
+  formatCo2,
+  formatDate,
+  formatDistance,
+  formatNumber,
+  formatSmall,
+  formatWater,
+} from './utils.js';
 
-function App() {
-  const [stats, setStats] = useState({ totalBytes: 0, totalCo2: 0, aiPrompts: 0, llmStats: {}, tabCount: 0 });
-  const [audit, setAudit] = useState(null);
-  const [isAuditing, setIsAuditing] = useState(false);
+const REPO_URL = 'https://github.com/shreyea/BitGreen';
+const SUPPORT_URL = 'https://www.buymeacoffee.com/shreyea';
+const PHANTOM_TAB_THRESHOLD = 10;
 
-  const sync = () => {
-    chrome.storage.local.get(null, (res) => {
-      chrome.tabs.query({}, (tabs) => {
-        setStats({
-          totalBytes: res.totalBytes || 0,
-          totalCo2: res.totalCo2 || 0,
-          aiPrompts: res.aiPrompts || 0,
-          llmStats: res.llmStats || {},
-          tabCount: tabs.length
-        });
-      });
+const openTab = (url) => chrome.tabs.create({ url });
+
+function useExtensionState() {
+  const [state, setState] = useState({ loaded: false, stats: emptyStats(), settings: sanitizeSettings() });
+  const [tabCount, setTabCount] = useState(0);
+
+  const sync = useCallback(async () => {
+    const data = await chrome.storage.local.get(['stats', 'settings']);
+    setState({
+      loaded: true,
+      stats: sanitizeStats(data.stats) || emptyStats(),
+      settings: sanitizeSettings(data.settings),
     });
-  };
+  }, []);
 
   useEffect(() => {
     sync();
-    chrome.storage.onChanged.addListener(sync);
-    return () => chrome.storage.onChanged.removeListener(sync);
-  }, []);
+    // Count tabs that are actually loaded (discarded tabs use no CPU).
+    chrome.tabs.query({}).then((tabs) => setTabCount(tabs.filter((t) => !t.discarded).length));
+    const onChanged = (changes, area) => {
+      if (area === 'local' && (changes.stats || changes.settings)) sync();
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+    return () => chrome.storage.onChanged.removeListener(onChanged);
+  }, [sync]);
 
-  const runAudit = () => {
-    setIsAuditing(true);
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (!tabs[0]) return;
-      chrome.tabs.sendMessage(tabs[0].id, { type: "RUN_DOM_AUDIT" }, (res) => {
-        if (res) setAudit(res);
-        setIsAuditing(false);
-      });
-    });
-  };
+  return { ...state, tabCount };
+}
 
-  const percentage = Math.min((stats.totalCo2 / DAILY_LIMIT) * 100, 100);
-  const stories = getEnvironmentalStory(stats.totalCo2, stats.aiPrompts);
-  const isOverLimit = stats.totalCo2 > DAILY_LIMIT;
+export default function App() {
+  const { loaded, stats, settings, tabCount } = useExtensionState();
+  const [view, setView] = useState('today');
+  const [showSettings, setShowSettings] = useState(false);
+  const [tipDismissed, setTipDismissed] = useState(false);
+
+  const bucket = view === 'today' ? currentToday(stats) : stats.allTime;
 
   return (
-    <div style={{ 
-      width: '300px', padding: '16px', background: '#050505', color: '#ffffff', 
-      fontFamily: '"Segoe UI", Roboto, Helvetica, Arial, sans-serif', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.06)' 
-    }}>
-      
-      {/* Header */}
-      <div style={{ 
-        textAlign: 'center', 
-        marginBottom: '14px', 
-        paddingBottom: '10px', 
-        borderBottom: '1px solid rgba(0,255,136,0.15)'
-      }}>
-        <h1 style={{ 
-          fontSize: '1.3rem', 
-          fontWeight: '800', 
-          margin: '0',
-          background: 'linear-gradient(135deg, #00ff88, #00cc66)',
-          WebkitBackgroundClip: 'text',
-          WebkitTextFillColor: 'transparent',
-          letterSpacing: '1px'
-        }}>
-          BitGreen
-        </h1>
-        <p style={{ 
-          fontSize: '0.55rem', 
-          color: '#999', 
-          margin: '4px 0 0 0',
-          letterSpacing: '0.5px'
-        }}>
-          DIGITAL LOAD AUDITOR
-        </p>
-      </div>
-      
-      {/* 1. SMART ADVICE: PHANTOM LOAD */}
-      {stats.tabCount > 10 && (
-        <div style={{ background: '#410b0b', borderLeft: '3px solid #ff4444', padding: '10px', marginBottom: '16px', borderRadius: '4px' }}>
-          <div style={{ fontSize: '0.7rem', fontWeight: 'bold', color: '#ff6b6b' }}>PHANTOM LOAD DETECTED</div>
-          <p style={{ margin: '3px 0 0', fontSize: '0.65rem', opacity: 0.9, lineHeight: '1.4' }}>
-            <strong>{stats.tabCount} tabs</strong> are draining CPU cycles. Close unused sessions to reduce background emission.
-          </p>
+    <div className="app">
+      <header className="header">
+        <img src="/icons/icon48.png" alt="" className="logo" width="28" height="28" />
+        <div className="brand">
+          <h1>BitGreen</h1>
+          <p>Digital carbon tracker</p>
         </div>
+        <button
+          type="button"
+          className={`icon-btn ${showSettings ? 'active' : ''}`}
+          aria-label={showSettings ? 'Close settings' : 'Settings'}
+          aria-expanded={showSettings}
+          onClick={() => setShowSettings((s) => !s)}
+        >
+          {showSettings ? '✕' : '⚙'}
+        </button>
+      </header>
+
+      {showSettings ? (
+        <Settings settings={settings} stats={stats} onClose={() => setShowSettings(false)} />
+      ) : (
+        <main aria-busy={!loaded}>
+          {tabCount > PHANTOM_TAB_THRESHOLD && !tipDismissed && (
+            <div className="notice" role="status">
+              <div>
+                <strong>{tabCount} tabs open.</strong> Background tabs keep using memory and CPU.
+                Close the ones you don't need.
+              </div>
+              <button type="button" className="notice-close" aria-label="Dismiss" onClick={() => setTipDismissed(true)}>
+                ✕
+              </button>
+            </div>
+          )}
+
+          <div className="segmented" role="tablist" aria-label="Time range">
+            {[
+              ['today', 'Today'],
+              ['all', 'All time'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={view === id}
+                className={view === id ? 'selected' : ''}
+                onClick={() => setView(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <Hero bucket={bucket} view={view} settings={settings} />
+          <Breakdown bucket={bucket} />
+          <Equivalents bucket={bucket} />
+          <AiUsage bucket={bucket} />
+          <PageAudit />
+        </main>
       )}
 
-      {/* 2. SERIOUS CARBON LOAD */}
-      <section style={{ marginBottom: '16px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '6px' }}>
-          <span style={{ fontSize: '0.7rem', fontWeight: '600', color: '#aaa', letterSpacing: '0.5px' }}>TOTAL CARBON FOOTPRINT</span>
-          <span style={{ fontSize: '1.4rem', fontWeight: '800', color: isOverLimit ? '#ff4444' : '#00ff88' }}>
-            {stats.totalCo2.toFixed(3)}<span style={{ fontSize: '0.8rem' }}>g</span>
-          </span>
-        </div>
-        <div style={{ height: '6px', background: '#1a1a1a', borderRadius: '3px', overflow: 'hidden' }}>
-          <div style={{ 
-            width: `${percentage}%`, height: '100%', 
-            background: isOverLimit ? 'linear-gradient(90deg, #ff4444, #880000)' : 'linear-gradient(90deg, #00ff88, #008844)',
-            transition: 'width 1s cubic-bezier(0.4, 0, 0.2, 1)' 
-          }} />
-        </div>
-      </section>
-
-      {/* 3. IMPACT CARDS (HIGH VISIBILITY) */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '16px' }}>
-        {stories.map((s, i) => (
-          <div key={i} style={{ background: '#0f0f0f', padding: '10px', borderRadius: '6px', border: '1px solid #222' }}>
-            <div style={{ fontSize: '0.6rem', color: '#bbb', fontWeight: '700', marginBottom: '4px', textTransform: 'uppercase' }}>{s.label}</div>
-            <div style={{ fontSize: '0.95rem', fontWeight: 'bold', marginBottom: '3px', color: '#fff' }}>{s.icon} {s.value}</div>
-            <div style={{ fontSize: '0.62rem', color: '#888', lineHeight: '1.3' }}>{s.desc}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* 4. LLM INFERENCE BREAKDOWN */}
-      <section style={{ marginBottom: '16px', padding: '12px', background: '#0a0a0a', borderRadius: '6px', border: '1px solid #1a1a1a' }}>
-        <h3 style={{ fontSize: '0.68rem', color: '#58a6ff', margin: '0 0 10px 0', borderBottom: '1px solid #222', paddingBottom: '6px', fontWeight: '700' }}>AI INFERENCE LOG</h3>
-        {Object.entries(stats.llmStats).length > 0 ? Object.entries(stats.llmStats).map(([platform, count]) => (
-          <div key={platform} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '6px' }}>
-            <span style={{ color: '#ddd', fontWeight: '500' }}>{platform.toUpperCase()}</span>
-            <span style={{ color: '#aaa' }}>
-               <strong style={{ color: '#fff' }}>{count}</strong> prompts / <span style={{ color: '#00ff88', fontWeight: '600' }}>{(count * 0.3).toFixed(2)}g</span>
-            </span>
-          </div>
-        )) : <div style={{ fontSize: '0.68rem', color: '#666', textAlign: 'center' }}>Waiting for AI interaction...</div>}
-      </section>
-
-      {/* 5. DYNAMIC AUDIT BUTTON */}
-      <button 
-        onClick={runAudit}
-        disabled={isAuditing}
-        style={{ 
-          width: '100%', 
-          padding: '10px',
-          background: 'transparent',
-          cursor: 'pointer',
-          borderRadius: '6px',
-          fontWeight: 'bold',
-          fontSize: '0.75rem',
-          transition: 'all 0.3s ease',
-          border: `2px solid ${audit ? (audit.ecoScore > 80 ? '#00ff88' : '#ff4444') : '#00ff88'}`,
-          color: '#ffffff'
-        }}
-      >
-        {!audit ? (isAuditing ? "EXECUTING AUDIT..." : "ANALYZE DOM EFFICIENCY") : (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>NODES: {audit.nodeCount}</span>
-            <span style={{ color: audit.ecoScore > 80 ? '#00ff88' : '#ff4444' }}>ECO-RATING: {audit.ecoScore}%</span>
-          </div>
-        )}
-      </button>
-
-    
-      {/* Support Section */}
-      <div style={{ 
-        marginTop: '12px', 
-        padding: '9px', 
-        background: 'linear-gradient(135deg, rgba(0,255,136,0.05) 0%, rgba(88,166,255,0.05) 100%)', 
-        borderRadius: '6px', 
-        textAlign: 'center',
-        border: '1px solid rgba(255,255,255,0.08)'
-      }}>
-        <p style={{ fontSize: '0.62rem', color: '#999', margin: '0 0 6px 0' }}>
-          BitGreen is free & ad-free for the planet.
-        </p>
-        <button 
-          onClick={() => window.open('https://www.buymeacoffee.com/yourusername', '_blank')}
-          style={{ 
-            background: 'linear-gradient(90deg, #FFDD00, #FFB800)', 
-            color: '#000', 
-            border: 'none', 
-            padding: '5px 10px', 
-            borderRadius: '12px', 
-            fontSize: '0.6rem', 
-            fontWeight: 'bold', 
-            cursor: 'pointer' 
-          }}
-        >
+      <footer className="footer">
+        <span>Estimates, not measurements</span>
+        <span className="dot">·</span>
+        <button type="button" className="link" onClick={() => openTab(`${REPO_URL}#methodology`)}>
+          Methodology
+        </button>
+        <span className="dot">·</span>
+        <button type="button" className="link coffee" onClick={() => openTab(SUPPORT_URL)}>
           ☕ Support
         </button>
-      </div>
+      </footer>
+    </div>
+  );
+}
 
-      {/* Methodology Footer */}
-      <div style={{ 
-        marginTop: '10px', 
-        padding: '8px 10px', 
-        background: 'rgba(255,255,255,0.02)', 
-        borderRadius: '6px',
-        display: 'grid',
-        gridTemplateColumns: '1fr 1fr',
-        gap: '4px 10px'
-      }}>
-        <span style={{ fontSize: '0.52rem', color: '#666' }}>📊 <strong style={{ color: '#ffffff' }}>Carbon:</strong> 0.06g/GB</span>
-        <span style={{ fontSize: '0.52rem', color: '#666' }}>💧 <strong style={{ color: '#888' }}>Water:</strong> 0.5L/20 prompts</span>
-        <span style={{ fontSize: '0.52rem', color: '#666' }}>⚡ <strong style={{ color: '#888' }}>Energy:</strong> 0.3Wh/inference</span>
-        <span style={{ fontSize: '0.52rem', color: '#666' }}>🔲 <strong style={{ color: '#888' }}>Nodes:</strong> CPU thermal</span>
+function Hero({ bucket, view, settings }) {
+  const total = bucketCo2(bucket);
+  const { value, unit } = formatCo2(total);
+  const budget = settings.dailyBudget;
+  const ratio = total / budget;
+  const level = ratio >= 1 ? 'over' : ratio >= 0.75 ? 'warn' : 'ok';
+
+  return (
+    <section className="hero" aria-label="Carbon footprint">
+      <div className="hero-label">CO₂ {view === 'today' ? 'today' : 'all time'}</div>
+      <div className={`hero-value ${view === 'today' ? level : 'ok'}`}>
+        {value}
+        <span className="unit">{unit}</span>
+      </div>
+      {view === 'today' ? (
+        <>
+          <div
+            className="bar"
+            role="progressbar"
+            aria-label="Daily budget used"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.min(100, Math.round(ratio * 100))}
+          >
+            <div className={`bar-fill ${level}`} style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+          </div>
+          <div className="hero-sub">
+            {ratio >= 1
+              ? `Over your ${co2Text(budget)} daily budget by ${co2Text(total - budget)}`
+              : `${formatNumber(ratio * 100, 0)}% of your ${co2Text(budget)} daily budget`}
+          </div>
+        </>
+      ) : (
+        <div className="hero-sub">
+          Since {formatDate(bucket.since)} · avg {co2Text(total / daysSince(bucket.since))}/day
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Breakdown({ bucket }) {
+  return (
+    <div className="breakdown">
+      <div className="stat">
+        <div className="stat-label">🌐 Browsing</div>
+        <div className="stat-value">{co2Text(bucket.netCo2)}</div>
+        <div className="stat-sub">
+          {formatBytes(bucket.bytes)} · {formatNumber(bucket.requests)} requests
+        </div>
+      </div>
+      <div className="stat">
+        <div className="stat-label">🤖 AI prompts</div>
+        <div className="stat-value">{co2Text(bucket.aiCo2)}</div>
+        <div className="stat-sub">
+          {formatNumber(bucket.prompts)} prompt{bucket.prompts === 1 ? '' : 's'}
+        </div>
       </div>
     </div>
   );
 }
 
-export default App;
+function Equivalents({ bucket }) {
+  const eq = equivalents(bucketCo2(bucket), bucket.prompts);
+  const cards = [
+    { icon: '🚗', value: formatDistance(eq.drivingMeters), label: 'driven in a petrol car' },
+    { icon: '💧', value: formatWater(eq.waterMl), label: 'water to cool AI servers' },
+    { icon: '🔋', value: formatSmall(eq.phoneCharges), label: 'smartphone charges' },
+    { icon: '🌳', value: formatSmall(eq.treeDays), label: "days of a tree's CO₂ uptake" },
+  ];
+  return (
+    <section aria-label="What that equals">
+      <h2 className="section-title">That's about</h2>
+      <div className="cards">
+        {cards.map((c) => (
+          <div className="card" key={c.label}>
+            <div className="card-value">
+              <span aria-hidden="true">{c.icon}</span> {c.value}
+            </div>
+            <div className="card-label">{c.label}</div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function AiUsage({ bucket }) {
+  const rows = Object.entries(bucket.platforms || {})
+    .filter(([, p]) => p?.prompts > 0)
+    .sort((a, b) => b[1].prompts - a[1].prompts);
+  const max = rows[0]?.[1].prompts || 1;
+
+  return (
+    <section className="panel" aria-label="AI usage">
+      <h2 className="section-title">AI usage</h2>
+      {rows.length === 0 ? (
+        <p className="empty">
+          No prompts yet. BitGreen counts prompts you send on{' '}
+          {AI_PLATFORMS.slice(0, 4)
+            .map((p) => p.name)
+            .join(', ')}{' '}
+          and more.
+        </p>
+      ) : (
+        <ul className="ai-list">
+          {rows.map(([id, p]) => (
+            <li key={id}>
+              <div className="ai-row">
+                <span className="ai-name">{platformName(id)}</span>
+                <span className="ai-meta">
+                  {formatNumber(p.prompts)} · {co2Text(p.co2)}
+                </span>
+              </div>
+              <div className="mini-bar">
+                <div style={{ width: `${(p.prompts / max) * 100}%` }} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function PageAudit() {
+  const [status, setStatus] = useState('idle'); // idle | running | done | error
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+
+  const run = async () => {
+    setStatus('running');
+    setError('');
+    try {
+      setResult(await auditActiveTab());
+      setStatus('done');
+    } catch (err) {
+      setError(err instanceof AuditError ? err.message : 'Something went wrong while scanning this page.');
+      setStatus('error');
+    }
+  };
+
+  return (
+    <section className="panel" aria-label="Page scan" aria-live="polite">
+      <div className="panel-head">
+        <h2 className="section-title">This page</h2>
+        {status === 'done' && (
+          <button type="button" className="link" onClick={run}>
+            Rescan
+          </button>
+        )}
+      </div>
+
+      {status === 'done' && result ? (
+        <div className="audit">
+          <div className={`grade grade-${result.grade.replace('+', 'plus')}`} aria-label={`Rating ${result.grade}`}>
+            {result.grade}
+          </div>
+          <div className="audit-body">
+            <div className="audit-host" title={result.host}>
+              {result.host}
+            </div>
+            <div className="audit-line">
+              {co2Text(result.co2)} per visit · {formatBytes(result.bytes)}
+              {result.hidden > 0 ? '+' : ''} · {formatNumber(result.requests)} requests
+            </div>
+            <div className="audit-line">
+              DOM: {formatNumber(result.nodes)} elements, depth {result.maxDepth} ·{' '}
+              <span className={`dom-${result.domLevel}`}>{result.domLevel}</span>
+            </div>
+            <div className="audit-tip">{result.tip}</div>
+            {!result.complete && <div className="audit-note">Page was still loading; rescan for full results.</div>}
+          </div>
+        </div>
+      ) : (
+        <>
+          {status === 'error' && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="button" className="primary" onClick={run} disabled={status === 'running'}>
+            {status === 'running' ? 'Scanning…' : status === 'error' ? 'Try again' : 'Scan page footprint'}
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ConfirmButton({ children, confirmText, onConfirm, className = '' }) {
+  const [armed, setArmed] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const click = () => {
+    if (armed) {
+      clearTimeout(timer.current);
+      setArmed(false);
+      onConfirm();
+      return;
+    }
+    setArmed(true);
+    timer.current = setTimeout(() => setArmed(false), 3000);
+  };
+
+  return (
+    <button type="button" className={`danger ${armed ? 'armed' : ''} ${className}`} onClick={click}>
+      {armed ? confirmText : children}
+    </button>
+  );
+}
+
+function Settings({ settings, stats, onClose }) {
+  const [budget, setBudget] = useState(String(settings.dailyBudget));
+  const [message, setMessage] = useState('');
+
+  useEffect(() => setBudget(String(settings.dailyBudget)), [settings.dailyBudget]);
+
+  const parsed = Number(budget);
+  const budgetValid = budget.trim() !== '' && Number.isFinite(parsed) && parsed >= BUDGET_MIN && parsed <= BUDGET_MAX;
+
+  const save = (patch) => chrome.storage.local.set({ settings: sanitizeSettings({ ...settings, ...patch }) });
+
+  const saveBudget = async (e) => {
+    e.preventDefault();
+    if (!budgetValid) return;
+    await save({ dailyBudget: Math.round(parsed * 10) / 10 });
+    setMessage('Budget saved.');
+  };
+
+  const reset = async (scope) => {
+    const res = await chrome.runtime.sendMessage({ type: 'RESET_STATS', scope }).catch(() => null);
+    setMessage(res?.ok ? (scope === 'today' ? "Today's data cleared." : 'All data cleared.') : 'Could not reset. Try again.');
+  };
+
+  return (
+    <main className="settings">
+      <form className="field" onSubmit={saveBudget}>
+        <label htmlFor="budget">Daily CO₂ budget (grams)</label>
+        <div className="field-row">
+          <input
+            id="budget"
+            type="number"
+            inputMode="decimal"
+            min={BUDGET_MIN}
+            max={BUDGET_MAX}
+            step="any"
+            value={budget}
+            aria-invalid={!budgetValid}
+            onChange={(e) => {
+              setBudget(e.target.value);
+              setMessage('');
+            }}
+          />
+          <button type="submit" className="primary small" disabled={!budgetValid || parsed === settings.dailyBudget}>
+            Save
+          </button>
+        </div>
+        <p className={`hint ${budgetValid ? '' : 'invalid'}`}>
+          {budgetValid
+            ? 'Typical browsing is 50–300 g a day. Video streaming uses the most.'
+            : `Enter a number between ${BUDGET_MIN} and ${formatNumber(BUDGET_MAX)}.`}
+        </p>
+      </form>
+
+      <label className="toggle">
+        <input type="checkbox" checked={settings.showBadge} onChange={(e) => save({ showBadge: e.target.checked })} />
+        <span>Show today's grams on the toolbar icon</span>
+      </label>
+
+      <div className="field">
+        <div className="label">Data</div>
+        <p className="hint">
+          Tracking since {formatDate(stats.allTime.since)}. Everything stays on this device; nothing is sent anywhere.
+        </p>
+        <div className="field-row">
+          <ConfirmButton confirmText="Click to confirm" onConfirm={() => reset('today')}>
+            Reset today
+          </ConfirmButton>
+          <ConfirmButton confirmText="Click to confirm" onConfirm={() => reset('all')}>
+            Reset all data
+          </ConfirmButton>
+        </div>
+      </div>
+
+      {message && (
+        <p className="success" role="status">
+          {message}
+        </p>
+      )}
+
+      <details className="method">
+        <summary>How estimates work</summary>
+        <ul>
+          <li>
+            <strong>Browsing:</strong> bytes downloaded × Sustainable Web Design model (~0.15 g CO₂ per MB).
+            Cached files aren't counted.
+          </li>
+          <li>
+            <strong>AI prompts:</strong> ~{FACTORS.aiWhPerPrompt} Wh each × {FACTORS.gridGPerWh * 1000} g/kWh grid ≈{' '}
+            {AI_CO2_PER_PROMPT.toFixed(2)} g CO₂ and up to {FACTORS.aiWaterMlPerPrompt} ml of water.
+          </li>
+          <li>
+            <strong>Equivalents:</strong> car {FACTORS.carGPerKm} g/km, phone charge {FACTORS.phoneChargeG} g, tree{' '}
+            {FACTORS.treeGPerDay} g/day.
+          </li>
+          <li>Prompt text is never read or stored. Only a count per site.</li>
+        </ul>
+      </details>
+
+      <button type="button" className="secondary" onClick={onClose}>
+        Done
+      </button>
+    </main>
+  );
+}

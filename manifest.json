@@ -1,18 +1,47 @@
 {
   "manifest_version": 3,
-  "name": "BitGreen",
-  "version": "1.0.0",
-  "permissions": ["storage", "webRequest", "tabs"],
+  "name": "BitGreen: Digital Carbon Tracker",
+  "short_name": "BitGreen",
+  "version": "1.1.0",
+  "description": "See the carbon, water and energy cost of your browsing and AI prompts (ChatGPT, Claude, Gemini and more) and scan any page's footprint.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "webRequest", "scripting", "alarms"],
   "host_permissions": ["<all_urls>"],
-  "action": { "default_popup": "index.html" },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "index.html",
+    "default_title": "BitGreen",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
   },
   "content_scripts": [
-   {
-    "matches": ["<all_urls>"],
-    "js": ["src/content/ai-listener.js"]
-  }
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://copilot.microsoft.com/*",
+        "https://perplexity.ai/*",
+        "https://www.perplexity.ai/*",
+        "https://chat.deepseek.com/*",
+        "https://grok.com/*",
+        "https://chat.mistral.ai/*"
+      ],
+      "js": ["src/content/ai-listener.js"],
+      "run_at": "document_idle"
+    }
   ]
 }
